@@ -45,7 +45,7 @@ class DexExchangeClientTest {
         props.setEnabled(true);
         props.setApiUrl("https://api.local");
         props.normalize();
-        client = new DexExchangeClient(props, issuer, "", "", "terrakube-app");
+        client = new DexExchangeClient(props, issuer, "", "", "terrakube-app", new com.fasterxml.jackson.databind.ObjectMapper());
     }
 
     @AfterEach

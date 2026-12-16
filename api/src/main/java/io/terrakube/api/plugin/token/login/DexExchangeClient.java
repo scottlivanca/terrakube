@@ -25,37 +25,41 @@ import java.util.List;
 @Component
 public class DexExchangeClient {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     private final TerraformLoginProperties loginProperties;
     private final String issuerUri;
     private final String tokenUrl;
     private final String dexClientId;
     private final JwtDecoder jwtDecoder;
+    private final ObjectMapper objectMapper;
     private final WebClient webClient = WebClient.builder()
         .clientConnector(ReactorNettyWebClientFactory.connector(Duration.ofSeconds(5), Duration.ofSeconds(10)))
         .build();
 
     @Autowired
-    public DexExchangeClient(TerraformLoginProperties loginProperties, TokenProperties tokenProperties) {
+    public DexExchangeClient(TerraformLoginProperties loginProperties,
+                             TokenProperties tokenProperties,
+                             ObjectMapper objectMapper) {
         this(loginProperties,
                 tokenProperties.getIssuerUri(),
                 loginProperties.getDexTokenUrl(),
                 loginProperties.getDexJwkSetUrl(),
-                tokenProperties.getClientId());
+                tokenProperties.getClientId(),
+                objectMapper);
     }
 
     public DexExchangeClient(TerraformLoginProperties loginProperties,
                              String issuerUri,
                              String dexTokenUrl,
                              String dexJwkSetUrl,
-                             String dexClientId) {
+                             String dexClientId,
+                             ObjectMapper objectMapper) {
         this.loginProperties = loginProperties;
         this.issuerUri = issuerUri.endsWith("/") ? issuerUri.substring(0, issuerUri.length() - 1) : issuerUri;
         this.tokenUrl = dexTokenUrl == null || dexTokenUrl.isBlank()
             ? this.issuerUri + "/token"
             : dexTokenUrl;
         this.dexClientId = dexClientId;
+        this.objectMapper = objectMapper;
         String jwkSetUrl = dexJwkSetUrl == null || dexJwkSetUrl.isBlank()
             ? this.issuerUri + "/keys"
             : dexJwkSetUrl;
@@ -100,7 +104,7 @@ public class DexExchangeClient {
         }
 
         try {
-            JsonNode json = MAPPER.readTree(body);
+            JsonNode json = objectMapper.readTree(body);
             String idToken = json.path("id_token").asText(null);
             if (idToken == null) {
                 throw new BrokerUpstreamException("Dex response missing id_token");
