@@ -71,13 +71,13 @@ class DynamicCredentialsVaultTest {
         ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper());
         ReflectionTestUtils.setField(service, "webClientBuilder", WebClient.builder());
         ReflectionTestUtils.setField(service, "hostname", "terrakube.example.com");
-        ReflectionTestUtils.setField(service, "overrideHostname", "");
         service.signingProvider = new PemDynamicCredentialSigner("", privateKeyFile.toString());
-        ReflectionTestUtils.setField(service, "kid", "kid");
-        ReflectionTestUtils.setField(service, "dynamicCredentialTtl", 30);
-        ReflectionTestUtils.setField(service, "vaultConnectTimeoutSeconds", 3);
-        ReflectionTestUtils.setField(service, "vaultReadTimeoutSeconds", 10);
-        ReflectionTestUtils.setField(service, "vaultDeadlineSeconds", 20);
+        service.properties.setHostname("");
+        service.properties.setKid("kid");
+        service.properties.setTtl(30);
+        service.properties.getVault().setConnectTimeoutSeconds(3);
+        service.properties.getVault().setReadTimeoutSeconds(10);
+        service.properties.getVault().setDeadlineSeconds(20);
 
         logs = new ListAppender<>();
         logs.start();
@@ -141,8 +141,8 @@ class DynamicCredentialsVaultTest {
 
     @Test
     void aDelayedResponseFailsAtTheReadTimeoutNotAfterTheLongDelay() {
-        ReflectionTestUtils.setField(service, "vaultReadTimeoutSeconds", 1);
-        ReflectionTestUtils.setField(service, "vaultDeadlineSeconds", 5);
+        service.properties.getVault().setReadTimeoutSeconds(1);
+        service.properties.getVault().setDeadlineSeconds(5);
         vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN)).withFixedDelay(30_000)));
 
         long start = System.nanoTime();
@@ -154,8 +154,8 @@ class DynamicCredentialsVaultTest {
 
     @Test
     void theOverallDeadlineBoundsTheLoginIncludingRetries() {
-        ReflectionTestUtils.setField(service, "vaultReadTimeoutSeconds", 10);
-        ReflectionTestUtils.setField(service, "vaultDeadlineSeconds", 2);
+        service.properties.getVault().setReadTimeoutSeconds(10);
+        service.properties.getVault().setDeadlineSeconds(2);
         vault.stubFor(post(urlEqualTo(LOGIN)).willReturn(okJson(loginResponse(CLIENT_TOKEN)).withFixedDelay(30_000)));
 
         long start = System.nanoTime();
@@ -182,8 +182,8 @@ class DynamicCredentialsVaultTest {
 
     @Test
     void aConnectionThatCannotBeEstablishedFailsAtTheConnectTimeout() {
-        ReflectionTestUtils.setField(service, "vaultConnectTimeoutSeconds", 1);
-        ReflectionTestUtils.setField(service, "vaultDeadlineSeconds", 5);
+        service.properties.getVault().setConnectTimeoutSeconds(1);
+        service.properties.getVault().setDeadlineSeconds(5);
         HashMap<String, String> env = env();
         // 10.255.255.1 is not routable from a test machine, so the TCP handshake stalls instead of failing fast.
         env.put("VAULT_ADDR", "http://10.255.255.1:8200");

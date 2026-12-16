@@ -40,26 +40,11 @@ public class DynamicCredentialsService {
     @Value("#{@publicUrls.issuerHost()}")
     String hostname;
 
-    @Value("${io.terrakube.dynamic.credentials.hostname}")
-    String overrideHostname;
+    @Autowired
+    DynamicCredentialsProperties properties = new DynamicCredentialsProperties();
 
     @Autowired
     DynamicCredentialSigner signingProvider;
-
-    @Value("${io.terrakube.dynamic.credentials.kid}")
-    String kid;
-
-    @Value("${io.terrakube.dynamic.credentials.ttl}")
-    int dynamicCredentialTtl;
-
-    @Value("${io.terrakube.dynamic.credentials.vault.connect-timeout-seconds:3}")
-    int vaultConnectTimeoutSeconds;
-
-    @Value("${io.terrakube.dynamic.credentials.vault.read-timeout-seconds:10}")
-    int vaultReadTimeoutSeconds;
-
-    @Value("${io.terrakube.dynamic.credentials.vault.deadline-seconds:20}")
-    int vaultDeadlineSeconds;
 
     private static final int VAULT_MAX_ATTEMPTS = 2;
 
@@ -74,18 +59,6 @@ public class DynamicCredentialsService {
     @Autowired
     WebClient.Builder webClientBuilder;
 
-    // Global kill switch (default true); see io.terrakube.dynamic.credentials.run-phase.enabled.
-    @Value("${io.terrakube.dynamic.credentials.run-phase.enabled:true}")
-    boolean runPhaseEnabled = true;
-
-    // Opt-in flag (default false); see io.terrakube.dynamic.credentials.project-in-subject.enabled.
-    @Value("${io.terrakube.dynamic.credentials.project-in-subject.enabled:false}")
-    boolean projectInSubjectEnabled = false;
-
-    // Opt-in flag (default false); see io.terrakube.dynamic.credentials.project-only-subject.enabled.
-    @Value("${io.terrakube.dynamic.credentials.project-only-subject.enabled:false}")
-    boolean projectOnlySubjectEnabled = false;
-
     static final String RUN_PHASE_PLAN = "plan";
     static final String RUN_PHASE_APPLY = "apply";
     private static final Set<String> APPLY_FLOWS = Set.of(FlowType.terraformApply.name(),
@@ -97,7 +70,7 @@ public class DynamicCredentialsService {
      * disabled or {@code flowType} is null.
      */
     public String runPhase(String flowType) {
-        if (!runPhaseEnabled || flowType == null) {
+        if (!properties.getRunPhase().isEnabled() || flowType == null) {
             return null;
         }
         return APPLY_FLOWS.contains(flowType) ? RUN_PHASE_APPLY : RUN_PHASE_PLAN;
@@ -109,7 +82,7 @@ public class DynamicCredentialsService {
      * in the same flow; all other steps receive "plan".
      */
     public String runPhase(Job job, Flow flow) {
-        if (!runPhaseEnabled || flow == null || flow.getType() == null) {
+        if (!properties.getRunPhase().isEnabled() || flow == null || flow.getType() == null) {
             return null;
         }
         if (FlowType.customScripts.name().equals(flow.getType())
@@ -123,7 +96,7 @@ public class DynamicCredentialsService {
         if (runPhase != null && !RUN_PHASE_PLAN.equals(runPhase) && !RUN_PHASE_APPLY.equals(runPhase)) {
             throw new IllegalArgumentException("Invalid run phase: " + runPhase);
         }
-        return runPhaseEnabled ? runPhase : null;
+        return properties.getRunPhase().isEnabled() ? runPhase : null;
     }
 
     /**
@@ -232,12 +205,15 @@ public class DynamicCredentialsService {
     // 5xx) are retried inside the deadline; a 4xx is Vault saying no and is not. Nothing from
     // the request or response (JWT, client token, body) is logged or put in the exception message.
     private String loginToVault(String url, HttpHeaders headers, String jsonPayload) {
+        DynamicCredentialsProperties.Vault vault = properties.getVault();
         WebClient webClient = webClientBuilder
                 .clone()
                 .clientConnector(ReactorNettyWebClientFactory.connector(
-                        Duration.ofSeconds(vaultConnectTimeoutSeconds), Duration.ofSeconds(vaultReadTimeoutSeconds)))
+                        Duration.ofSeconds(vault.getConnectTimeoutSeconds()),
+                        Duration.ofSeconds(vault.getReadTimeoutSeconds())))
                 .build();
-        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(vaultDeadlineSeconds);
+        int deadlineSeconds = vault.getDeadlineSeconds();
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(deadlineSeconds);
         DynamicCredentialsException lastFailure = null;
         for (int attempt = 1; attempt <= VAULT_MAX_ATTEMPTS; attempt++) {
             long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
@@ -264,7 +240,7 @@ public class DynamicCredentialsService {
                 }
                 if (cause instanceof TimeoutException) {
                     lastFailure = new DynamicCredentialsException(String.format(
-                            "Vault dynamic credentials: no response from Vault within %d seconds", vaultDeadlineSeconds));
+                            "Vault dynamic credentials: no response from Vault within %d seconds", deadlineSeconds));
                     break;
                 }
                 if (cause instanceof WebClientResponseException http && !http.getStatusCode().is5xxServerError()) {
@@ -278,7 +254,7 @@ public class DynamicCredentialsService {
             }
         }
         throw lastFailure != null ? lastFailure : new DynamicCredentialsException(String.format(
-                "Vault dynamic credentials: no response from Vault within %d seconds", vaultDeadlineSeconds));
+                "Vault dynamic credentials: no response from Vault within %d seconds", deadlineSeconds));
     }
 
     private String extractVaultToken(ResponseEntity<String> response) {
@@ -322,6 +298,9 @@ public class DynamicCredentialsService {
         String organizationName = job.getOrganization().getName();
         String workspaceName = job.getWorkspace().getName();
         var project = job.getWorkspace().getProject();
+        boolean projectInSubjectEnabled = properties.getProjectInSubject().isEnabled();
+        boolean projectOnlySubjectEnabled = properties.getProjectOnlySubject().isEnabled();
+        String overrideHostname = properties.getHostname() != null ? properties.getHostname() : "";
         String projectName = ((projectInSubjectEnabled || projectOnlySubjectEnabled) && project != null)
                 ? project.getName()
                 : null;
@@ -342,7 +321,7 @@ public class DynamicCredentialsService {
                     .claim("terrakube_job_id", String.valueOf(job.getId()))
                     .issueTime(Date.from(now))
                     .issuer(String.format("https://%s", overrideHostname.isEmpty() ? hostname : overrideHostname))
-                    .expirationTime(Date.from(now.plus(dynamicCredentialTtl, ChronoUnit.MINUTES)));
+                    .expirationTime(Date.from(now.plus(properties.getTtl(), ChronoUnit.MINUTES)));
             // The workspace project is optional; expose its name as a claim so federated
             // trust policies (GCP/Azure/AWS/Vault) can scope by project when one is set.
             if (project != null) {
@@ -354,7 +333,7 @@ public class DynamicCredentialsService {
             if (extraClaims != null) {
                 extraClaims.forEach(builder::claim);
             }
-            var jwt = new SignedJWT(new JWSHeader.Builder(DynamicCredentialSigner.ALGORITHM).keyID(kid).build(),
+            var jwt = new SignedJWT(new JWSHeader.Builder(DynamicCredentialSigner.ALGORITHM).keyID(properties.getKid()).build(),
                     builder.build());
             jwt.sign(signingProvider.signer());
             return jwt.serialize();

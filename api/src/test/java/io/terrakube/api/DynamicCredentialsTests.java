@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.plugin.scheduler.job.tcl.model.FlowType;
+import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsProperties;
 import io.terrakube.api.plugin.token.dynamic.DynamicCredentialsService;
 import io.terrakube.api.plugin.token.dynamic.JwksController;
 import io.terrakube.api.plugin.token.dynamic.PemDynamicCredentialSigner;
@@ -36,6 +37,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.when;
 
 public class DynamicCredentialsTests extends ServerApplicationTests {
+
+    @Autowired
+    DynamicCredentialsProperties dynamicCredentialsProperties;
 
     @Autowired
     DynamicCredentialsService dynamicCredentialsService;
@@ -88,12 +92,12 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         ReflectionTestUtils.setField(dynamicCredentialsService, "signingProvider", signer);
         ReflectionTestUtils.setField(jwksController, "signingProvider", signer);
         ReflectionTestUtils.setField(jwksController, "jwkData", null);
-        ReflectionTestUtils.setField(dynamicCredentialsService, "kid", "03446895-220d-47e1-9564-4eeaa3691b42");
-        ReflectionTestUtils.setField(dynamicCredentialsService, "dynamicCredentialTtl", 60);
-        ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", true);
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", false);
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", false);
-        ReflectionTestUtils.setField(openIdConfigurationController, "runPhaseEnabled", true);
+        dynamicCredentialsProperties.setHostname("");
+        dynamicCredentialsProperties.setKid("03446895-220d-47e1-9564-4eeaa3691b42");
+        dynamicCredentialsProperties.setTtl(60);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(false);
+        dynamicCredentialsProperties.getProjectOnlySubject().setEnabled(false);
         ReflectionTestUtils.setField(openIdConfigurationController, "openIdConfiguration", null);
     }
 
@@ -191,7 +195,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         assertFalse(outsideSubject.get("TERRAKUBE_AWS_CREDENTIALS_FILE").isEmpty(),
                 "the project name is only a claim here, so the token is issued");
 
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(true);
         assertRefused(() -> dynamicCredentialsService.generateDynamicCredentialsAws(job, awsEnv(), null), "project");
     }
 
@@ -491,7 +495,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testOpenIdConfigurationOmitsRunPhaseClaimWhenDisabled() {
-        ReflectionTestUtils.setField(openIdConfigurationController, "runPhaseEnabled", false);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(false);
         ReflectionTestUtils.setField(openIdConfigurationController, "openIdConfiguration", null);
 
         given()
@@ -523,7 +527,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
     void testOpenIdConfigurationUsesOverrideHostname() {
         // Set override hostname
         ReflectionTestUtils.setField(openIdConfigurationController, "openIdConfiguration", null);
-        ReflectionTestUtils.setField(openIdConfigurationController, "overrideHostname", "custom.terrakube.io");
+        dynamicCredentialsProperties.setHostname("custom.terrakube.io");
 
         given()
                 .when()
@@ -670,7 +674,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testRunPhaseIsNullWhenDisabled() {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", false);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(false);
         for (FlowType flowType : FlowType.values()) {
             assertNull(dynamicCredentialsService.runPhase(flowType.name()));
         }
@@ -744,7 +748,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testKillSwitchSuppressesExplicitRunPhase() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", false);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(false);
         Job job = createMockJob();
 
         HashMap<String, String> envVariables = new HashMap<>();
@@ -963,7 +967,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
         standaloneJob.setTcl(Base64.getEncoder().encodeToString(standaloneYaml.getBytes(StandardCharsets.UTF_8)));
         assertEquals("plan", dynamicCredentialsService.runPhase(standaloneJob, flow(FlowType.customScripts, 100)));
 
-        ReflectionTestUtils.setField(dynamicCredentialsService, "runPhaseEnabled", false);
+        dynamicCredentialsProperties.getRunPhase().setEnabled(false);
         assertNull(dynamicCredentialsService.runPhase(applyJob, flow(FlowType.customScripts, 400)));
     }
 
@@ -990,7 +994,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testSubjectIncludesProjectWhenEnabled() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(true);
         Job job = createMockJob();
         Project project = new Project();
         project.setName("my-project");
@@ -1011,7 +1015,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testSubjectOmitsProjectWhenEnabledButWorkspaceHasNoProject() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(true);
         Job job = createMockJob();
         job.getWorkspace().setProject(null);
 
@@ -1030,7 +1034,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testSubjectIncludesProjectAndRunPhaseWhenBothEnabled() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(true);
         Job job = createMockJob();
         Project project = new Project();
         project.setName("my-project");
@@ -1053,7 +1057,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testProjectOnlySubjectUsesOrgAndProjectWhenEnabled() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectOnlySubject().setEnabled(true);
         Job job = createMockJob();
         Project project = new Project();
         project.setName("my-project");
@@ -1073,8 +1077,8 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testProjectOnlySubjectOmitsWorkspaceAndRunPhaseEvenWhenBothEnabled() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectInSubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectOnlySubject().setEnabled(true);
+        dynamicCredentialsProperties.getProjectInSubject().setEnabled(true);
         Job job = createMockJob();
         Project project = new Project();
         project.setName("my-project");
@@ -1097,7 +1101,7 @@ public class DynamicCredentialsTests extends ServerApplicationTests {
 
     @Test
     void testProjectOnlySubjectFallsBackToWorkspaceWhenNoProject() throws IOException {
-        ReflectionTestUtils.setField(dynamicCredentialsService, "projectOnlySubjectEnabled", true);
+        dynamicCredentialsProperties.getProjectOnlySubject().setEnabled(true);
         Job job = createMockJob();
         job.getWorkspace().setProject(null);
 
